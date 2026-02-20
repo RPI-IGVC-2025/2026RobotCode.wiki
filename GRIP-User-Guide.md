@@ -1,0 +1,1 @@
+[GRIP User Guide and Documentation](https://docs.google.com/document/d/1qgvLAQwrNmGD4whsNJxARIbnl3MSNwrtjLJQO7oPZjQ/edit?usp=sharing)
