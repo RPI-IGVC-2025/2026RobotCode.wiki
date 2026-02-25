@@ -1,0 +1,1 @@
+To ensure that all members are familiar with robotics concepts and terminology, update this glossary with technical terms that all members should be familiar with. 
