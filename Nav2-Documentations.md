@@ -65,6 +65,7 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 - [Getcurrentpose](#getcurrentpose)
 - [Getnextfewgoals](#getnextfewgoals)
 - [Getposefrompath](#getposefrompath)
+- [Global Costmap](#global-costmap)
 - [Globalupdatedgoal](#globalupdatedgoal)
 - [Goal_Align](#goal_align)
 - [Goal_Dist](#goal_dist)
@@ -88,6 +89,7 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 - [Kinematic](#kinematic)
 - [Lifecycle](#lifecycle)
 - [Limited_Accel_Generator](#limited_accel_generator)
+- [Local Costmap](#local-costmap)
 - [Loopback Sim](#loopback-sim)
 - [Map Saver](#map-saver)
 - [Map Server](#map-server)
@@ -170,6 +172,10 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 
 ### AMCL
 *Source: https://docs.nav2.org/configuration/packages/configuring-amcl.html*
+
+**Robot Localization:** Handles robot localization using a particle filter to estimate where the robot is on the map by comparing laser scan data against the known map.
+
+**System Conflict Note:** RTAB-Map is a full SLAM system (it builds the map and localizes at the same time, and also publishes the `map` -> `odom` transform). Running RTAB-Map and AMCL at the same time causes a **TF conflict**, because both nodes compete to publish the same transform. This causes one to overwrite the other unpredictably. For IGVC, we don't have a pre-built map to give to AMCL, so we need to use RTAB and **DISABLE AMCL**.
 
 - **`allow_parameter_qos_overrides`**
   - Type: `bool`
@@ -603,6 +609,8 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 ### Behavior Server
 *Source: https://docs.nav2.org/configuration/packages/configuring-behavior-server.html*
 
+Provides recovery and utility behaviors that the BT Navigator can call when things go wrong. Technically not required to "make a path" but definitely important for avoiding obstacles. 
+
 - **`allow_parameter_qos_overrides`**
   - Type: `bool`
   - Default: `true`
@@ -792,6 +800,10 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 
 ### Behavior-Tree Navigator
 *Source: https://docs.nav2.org/configuration/packages/configuring-bt-navigator.html*
+
+Executes behavior trees that coordinate all the other servers to complete navigation tasks. Without this server, nothing moves. Every navigation request flows through here.
+
+The configurable behavior tree is used to manage mission logic like allowing the robot to handle path planning, obstacle avoidance, and recovery behaviors. By coordinating various task servers, it allows the robot to execute sequences like "navigate to pose" while switching to recovery actions if failures occur.
 
 - **`<navigate_through_poses>.enable_groot_monitoring`**
   - Type: `bool`
@@ -1375,6 +1387,8 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 
 ### Collision Monitor Node
 *Source: https://docs.nav2.org/configuration/packages/collision_monitor/configuring-collision-monitor-node.html*
+
+A safety later that watches sensor data and can override velocity commands to slow down or stop the robot if a collision is about to happen, regardless of what the controller says.
 
 - **`<polygon_name>.action_type`**
   - Type: `string`
@@ -2171,6 +2185,16 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 
 ### Controller Server
 *Source: https://docs.nav2.org/configuration/packages/configuring-controller-server.html*
+
+**Local Motion Control:** Handles local motion control; takes the global path and computes actual velocity commands to send to the robot's motors. This config uses the MPPI controller, which samples thousands of possible trajectories and picks the best one based on a set of weighted cost functions.
+
+**MPPI Critics:**
+- CostCritic: Handles obstacle avoidance.
+- PathAlignCritic: Keeps the robot on path.
+- PreferForwardCritic: Prevents unnecessary reversing.
+- VelocityDeadbandCritic: Prevents motor chatter at low speeds.
+
+**NOTE:** vx_max is set to 3 m/s. This might be a bit fast for IGVC; we may need to lower it depending on the robot's physical speed limits.
 
 - **`allow_parameter_qos_overrides`**
   - Type: `bool`
@@ -3415,6 +3439,18 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 
 ---
 
+## Global Costmap
+
+### Global Costmap
+
+A full map-sized 2D grid representing the entire known environment with obstacles and inflation zones. It is used by the planner server to compute long-range paths and uses LiDAR scans as its primary obstacle source. 
+
+Essentially, the planner server uses this costmap to compute an optimal, collision-free path across the entire known environment. Our parameters use our LiDAR scan directly via an `ObstacleLayer`, which is layered over a static map from RTAB-Map with an inflation radius of **0.7m** around obstacles.
+
+**NOTE: Global costmap uses plain 2D LaserScan (/scan) while local costmap uses RTAB-Map's 3D point cloud. This is a reasonable split because global planning doesn't need 3D, but local avoidance benefits from it.**
+
+---
+
 ## Globalupdatedgoal
 
 ### GlobalUpdatedGoal
@@ -4125,10 +4161,26 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 
 ---
 
+## Local Costmap
+
+### Local Costmap
+
+A small rolling 2D grid (ours is 3m x 3m) centered on the robot that tracks nearby obstacles in real time. It is used by the controller server for local collision avoidance. Without this server, the controller has no obstacle awareness and would blindly follow the global path into obstacles on the map. 
+
+It updates at a high frequency using live sensor data (LiDAR, depth camera) to detect and react to obstacles not present on the static global map.
+
+**NOTE: obstacle_max_range is 2.5, but window is 3x3 - robot might get limited lookahead.**
+
+---
+
 ## Loopback Sim
 
 ### Loopback Simulator
 *Source: https://docs.nav2.org/configuration/packages/configuring-loopback-sim.html*
+
+A lightweight fake robot simulator used for testing Nav2 without real hardware or physics simulator (Gazebo). Simulates odometry and laser scan data based on the commanded velocities. 
+
+**NOTE:** Running this alongside our real hardware will conflict with our actual sensor data and odometry. **DO NOT** include in real robot launch file. 
 
 - **`base_frame_id`**
   - Type: `string`
@@ -4212,6 +4264,10 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 ### Map Saver
 *Source: https://docs.nav2.org/configuration/packages/map_server/configuring-map-saver.html*
 
+Utility server that listens to a map topic and saves it to disk as a .pgm/.yaml file pair when requested. Useful after a mapping session, used for just testing/development to capture RTABMap output. 
+
+**NOTE:** Should NOT be running during actual competition.
+ 
 - **`free_thresh_default`**
   - Type: `double`
   - Default: `0.25`
@@ -4976,6 +5032,9 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 
 ### Planner Server
 *Source: https://docs.nav2.org/configuration/packages/configuring-planner-server.html*
+
+Computes a global path from the robot's current position to the goal. This config uses NavFn to find shortest traversable route through the global costmap. 
+**NOTE:** NavFn struggles with narrow gaps, so if our inflation radius is too large, NavFn may fail to find paths through tight spaces. May want to experiment with Smac Planner as an alternative if we run into issues. 
 
 - **`allow_parameter_qos_overrides`**
   - Type: `bool`
@@ -6528,6 +6587,8 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 ### Smoother Server
 *Source: https://docs.nav2.org/configuration/packages/configuring-smoother-server.html*
 
+Post-processes the raw global path (NavFn) from the planner to make it smoother and more drivable. This config uses Simple Smoother, which iteratively adjusts waypoints to reduce sharp angles. Not strictly required since MPPI handles some of this dynamically, but it reduces controller workload and produces a cleaner motion. Low overhead to keep in as well. 
+
 - **`allow_parameter_qos_overrides`**
   - Type: `bool`
   - Default: `true`
@@ -7158,6 +7219,8 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 ### Velocity Smoother
 *Source: https://docs.nav2.org/configuration/packages/configuring-velocity-smoother.html*
 
+Sits between the controller output and robot hardware, smoothing velocity commands to respect acceleration/deceleration limits and prevent jerky motion. Without this, the MPPI controller can issue step change velocity commands which can cause wheel slip or instability. 
+
 - **`allow_parameter_qos_overrides`**
   - Type: `bool`
   - Default: `true`
@@ -7484,6 +7547,10 @@ Use Ctrl+F / Cmd+F to search for specific parameters.
 
 ### Waypoint Follower
 *Source: https://docs.nav2.org/configuration/packages/configuring-waypoint-follower.html*
+
+Enables sequential navigation through a list of waypoints. It calls the BT Navigator repeatedly for each waypoint. 
+
+**Note:** If our mission node sends a list of GPS-derived waypoints all at once and expects Nav2 to execute them sequentially, this is necessary. If we are managing waypoint sequences ourselves, (sending one NavigateToPose goal at a time from your own mission node), then this server is redundant. Low cost to keep running either way. 
 
 - **`allow_parameter_qos_overrides`**
   - Type: `bool`
